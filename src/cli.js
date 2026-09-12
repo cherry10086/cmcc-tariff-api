@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
-const { fetchProvince } = require('./fetch');
+const { fetchProvince } = require('./api');
 const { PROVINCE_CODE } = require('./client');
 const { renderHTML } = require('./render');
 
@@ -61,26 +61,6 @@ function parseArgs(argv) {
   return cfg;
 }
 
-/** 上线日期倒序；未来生效的预约业务沉底，无日期的更靠后。 */
-function sortItems(items) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const ts = (s) => {
-    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
-  };
-  return items
-    .map((it) => {
-      const t = ts(it.onlineRaw);
-      return { ...it, onlineTs: t, isFuture: t !== null && t > today.getTime() };
-    })
-    .sort((a, b) => {
-      if (a.isFuture !== b.isFuture) return a.isFuture ? 1 : -1;
-      if (a.onlineTs === null && b.onlineTs === null) return 0;
-      if (a.onlineTs === null) return 1;
-      if (b.onlineTs === null) return -1;
-      return b.onlineTs - a.onlineTs || String(a.name).localeCompare(String(b.name), 'zh');
-    });
-}
 
 function dispWidth(s) { let w = 0; for (const ch of String(s)) w += /[⺀-￿]/.test(ch) ? 2 : 1; return w; }
 function padDisp(s, width) {
@@ -150,7 +130,7 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
       continue;
     }
 
-    const items = sortItems(result.items);
+    const items = result.items; // fetchProvince 已按上线日期倒序
     const failed = result.combos.filter((c) => c.error);
     logOk(`${prov}: 共 ${items.length} 条业务${failed.length ? `（${failed.length} 个组合失败，数据不完整）` : ''}`);
 
