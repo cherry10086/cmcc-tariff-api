@@ -6,7 +6,41 @@
  * 全部由 src/crypto.js 本地计算。
  */
 
+const https = require('https');
+const crypto = require('crypto');
 const { encrypt, decrypt, buildAuth } = require('./crypto');
+
+// 站点部分服务器要求「不安全的重协商」（老式 TLS 行为），现代 OpenSSL 默认拒绝，
+// 表现为 fetch failed / EPROTO。curl 能通是因为它放宽了这一项。
+// 不打开这个开关，脚本会时好时坏 —— 连到哪台服务器全看运气。
+// 用 https 模块而非 fetch：undici 不暴露这个 OpenSSL 选项。
+const agent = new https.Agent({
+  keepAlive: true,
+  secureOptions: crypto.constants.SSL_OP_LEGACY_SERVER_CONNECT,
+});
+
+/** 发一个 POST，返回 { status, text }。 */
+function httpsPost(url, body, headers, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = https.request({
+      hostname: u.hostname,
+      path: u.pathname + u.search,
+      method: 'POST',
+      agent,
+      headers: { ...headers, 'content-length': Buffer.byteLength(body) },
+    }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, text: data }));
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('超时')));
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
 
 const ORIGIN = 'https://h.app.coc.10086.cn';
 const CELL_NUM = '99999999999';           // 未登录态的占位手机号，照抄页面行为
@@ -62,27 +96,22 @@ async function call(api, params = {}) {
 
     let resp;
     try {
-      resp = await fetch(url, {
-        method: 'POST',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: {
-          ...baseHeaders(),
-          'x-token': auth.xToken,
-          'x-sign': auth.xSign,
-          'x-time': auth.xTime,
-          'x-nonce': auth.xNonce,
-          trace: `${auth.xk}_${urlPath}_${auth.xTime}_${auth.xNonce}`,
-        },
-        body,
-      });
+      resp = await httpsPost(url, body, {
+        ...baseHeaders(),
+        'x-token': auth.xToken,
+        'x-sign': auth.xSign,
+        'x-time': auth.xTime,
+        'x-nonce': auth.xNonce,
+        trace: `${auth.xk}_${urlPath}_${auth.xTime}_${auth.xNonce}`,
+      }, TIMEOUT_MS);
     } catch (e) {
-      lastErr = new Error(`请求 ${api} 失败: ${e.name === 'TimeoutError' ? '超时' : e.message}`);
+      lastErr = new Error(`请求 ${api} 失败: ${e.message}`);
       if (attempt === 0) { await sleep(1000); continue; }
       throw lastErr;
     }
 
-    const text = await resp.text();
-    if (!resp.ok) {
+    const text = resp.text;
+    if (resp.status < 200 || resp.status >= 300) {
       lastErr = new Error(`${api} HTTP ${resp.status}: ${text.slice(0, 120)}`);
       if (resp.status >= 500 && attempt === 0) { await sleep(1000); continue; }
       throw lastErr;

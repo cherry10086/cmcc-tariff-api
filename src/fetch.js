@@ -28,16 +28,37 @@ const PAGE_GAP = 400;     // 分页之间
 // 的 pages 时把请求打成死循环。
 const MAX_PAGES = 10;
 
-const COMBOS = [
-  { tariffAttr: '1', type1: '1', type2: '1', label: '个人资费 · 全网资费 · 套餐' },
-  { tariffAttr: '1', type1: '1', type2: '2', label: '个人资费 · 全网资费 · 非套餐' },
-  { tariffAttr: '2', type1: '1', type2: '1', label: '个人资费 · 本省资费 · 套餐' },
-  { tariffAttr: '2', type1: '1', type2: '2', label: '个人资费 · 本省资费 · 非套餐' },
-  { tariffAttr: '1', type1: '2', type2: '1', label: '政企资费 · 全网资费 · 套餐' },
-  { tariffAttr: '1', type1: '2', type2: '2', label: '政企资费 · 全网资费 · 非套餐' },
-  { tariffAttr: '2', type1: '2', type2: '1', label: '政企资费 · 本省资费 · 套餐' },
-  { tariffAttr: '2', type1: '2', type2: '2', label: '政企资费 · 本省资费 · 非套餐' },
+// 资费类型（type2）。四个值对应页面下拉里的四项，缺一不可 ——
+// 早先只用了 1 和 2，结果漏掉「营销活动」与「港澳台/国际资费」共 1331 条。
+// 实测北京全网：套餐 43 / 加装包 1551 / 营销活动 13 / 港澳台 1318，累加与页面一致。
+// type2=5 及以后返回空，可作上界。
+const TYPES = [
+  { type2: '1', name: '套餐' },
+  { type2: '2', name: '加装包' },
+  { type2: '3', name: '营销活动' },
+  { type2: '4', name: '港澳台/国际资费' },
 ];
+
+const CATEGORIES = [
+  { type1: '1', name: '个人资费' },
+  { type1: '2', name: '政企资费' },
+];
+
+const SCOPES = [
+  { tariffAttr: '1', name: '全网资费' },
+  { tariffAttr: '2', name: '本省资费' },
+];
+
+const COMBOS = CATEGORIES.flatMap((c) =>
+  SCOPES.flatMap((s) =>
+    TYPES.map((t) => ({
+      tariffAttr: s.tariffAttr,
+      type1: c.type1,
+      type2: t.type2,
+      label: `${c.name} · ${s.name} · ${t.name}`,
+      category: c.name,
+      tariffType: t.name,
+    }))));
 
 /** 把 20260209 这种紧凑日期转成 2026-02-09 */
 function isoFromCompact(s) {
@@ -131,10 +152,10 @@ async function fetchProvince(provinceName, opts = {}) {
     const combo = combos[i];
     if (i > 0) await sleep(COMBO_GAP);
     const meta = {
-      category: combo.type1 === '2' ? '政企资费' : '个人资费',
+      category: combo.category,
       // 页面上本省页签写作「北京资费」「江苏资费」，不带「市/省」后缀
       rangeTab: combo.tariffAttr === '2' ? `${provinceName.replace(/[省市]$/, '')}资费` : '全网资费',
-      tariffType: combo.type2 === '2' ? '非套餐' : '套餐',
+      tariffType: combo.tariffType,
     };
     let raw = [];
     let error = null;
