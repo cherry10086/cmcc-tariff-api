@@ -174,4 +174,4 @@ async function fetchProvince(provinceName, opts = {}) {
   return { province: provinceName, code, items, combos: report };
 }
 
-module.exports = { fetchProvince, fetchCombo, normalize, isoFromCompact, COMBOS };
+module.exports = { fetchProvince, fetchCombo, normalize, isoFromCompact, COMBOS, TYPES, CATEGORIES, SCOPES };
