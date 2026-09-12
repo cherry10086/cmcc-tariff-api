@@ -17,11 +17,12 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
-const { fetchProvince, COMBOS } = require('./fetch');
+const { fetchProvince } = require('./fetch');
 const { PROVINCE_CODE } = require('./client');
 const { renderHTML } = require('./render');
 
 const OUT_DIR = path.join(__dirname, '..', 'data');
+const PROVINCE_GAP = 1500;   // 省份之间的间隔，避免连省抓取时请求过于密集
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const COLOR = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -140,7 +141,9 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
     let result;
     try {
       result = await fetchProvince(prov, {
-        onProgress: (label, n) => log(`    ${label.padEnd(24)} ${n} 条`),
+        onProgress: (label, n, err) => log(err
+          ? `    ${label.padEnd(24)} ${paint(33, '失败')}  ${err.slice(0, 60)}`
+          : `    ${label.padEnd(24)} ${n} 条`),
       });
     } catch (e) {
       logWarn(`${prov}: ${e.message}`);
@@ -148,7 +151,8 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
     }
 
     const items = sortItems(result.items);
-    logOk(`${prov}: 共 ${items.length} 条业务`);
+    const failed = result.combos.filter((c) => c.error);
+    logOk(`${prov}: 共 ${items.length} 条业务${failed.length ? `（${failed.length} 个组合失败，数据不完整）` : ''}`);
 
     if (cfg.json) {
       const jf = path.join(cfg.outDir, `${prov}-data.json`);
@@ -167,6 +171,6 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
       if (cfg.open) openPath(hf);
     }
     log(renderConsole(items, prov, cfg));
-    await sleep(500);
+    if (prov !== cfg.provinces[cfg.provinces.length - 1]) await sleep(PROVINCE_GAP);
   }
 })();

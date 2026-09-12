@@ -15,9 +15,18 @@
  *   type2       1=套餐      2=非套餐
  */
 
-const { call, PROVINCE_CODE } = require('./client');
+const { call, PROVINCE_CODE, CELL_NUM } = require('./client');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 请求节流。接口本身很快，但短时间连打会被风控盯上 ——
+// 单省要发 8 次组合请求，全都挤在一起就是个明显的机器人特征。
+const COMBO_GAP = 600;    // 组合之间
+const PAGE_GAP = 400;     // 分页之间
+
+// 分页上限。正常省份一页（limit=500）就够，这个值只是防止服务端返回异常
+// 的 pages 时把请求打成死循环。
+const MAX_PAGES = 10;
 
 const COMBOS = [
   { tariffAttr: '1', type1: '1', type2: '1', label: '个人资费 · 全网资费 · 套餐' },
@@ -69,8 +78,6 @@ function normalize(raw, meta) {
     category: meta.category,   // 个人资费 / 政企资费
     rangeTab: meta.rangeTab,   // 全网资费 / 本省资费
     tariffType: meta.tariffType,
-    // 保留原始字段，避免遗漏站点新增的内容
-    _raw: raw,
   };
 }
 
@@ -80,7 +87,7 @@ async function fetchCombo(provinceCode, combo) {
   let page = 1;
   for (;;) {
     const r = await call('getTariffListInfo', {
-      cellNum: '99999999999',
+      cellNum: CELL_NUM,
       province: provinceCode,
       isPublic: '1',
       linkScn: '1',
@@ -101,9 +108,9 @@ async function fetchCombo(provinceCode, combo) {
     }
 
     const p = data.page || {};
-    if (!p.pages || page >= p.pages) break;
+    if (!p.pages || page >= p.pages || page >= MAX_PAGES) break;
     page++;
-    await sleep(300);
+    await sleep(PAGE_GAP);
   }
   return all;
 }
@@ -120,17 +127,27 @@ async function fetchProvince(provinceName, opts = {}) {
   const items = [];
   const report = [];
 
-  for (const combo of combos) {
-    const raw = await fetchCombo(code, combo);
+  for (let i = 0; i < combos.length; i++) {
+    const combo = combos[i];
+    if (i > 0) await sleep(COMBO_GAP);
     const meta = {
       category: combo.type1 === '2' ? '政企资费' : '个人资费',
       // 页面上本省页签写作「北京资费」「江苏资费」，不带「市/省」后缀
       rangeTab: combo.tariffAttr === '2' ? `${provinceName.replace(/[省市]$/, '')}资费` : '全网资费',
       tariffType: combo.type2 === '2' ? '非套餐' : '套餐',
     };
+    let raw = [];
+    let error = null;
+    try {
+      raw = await fetchCombo(code, combo);
+    } catch (e) {
+      // 单个组合失败不该拖垮整省：网络抖动是常态，而重试成本高、也更容易触发风控。
+      // 失败如实记进 combos 报告，调用方据此判断数据是否完整。
+      error = e.message;
+    }
     for (const r of raw) items.push(normalize(r, meta));
-    report.push({ label: combo.label, count: raw.length });
-    if (opts.onProgress) opts.onProgress(combo.label, raw.length);
+    report.push({ label: combo.label, count: raw.length, ...(error ? { error } : {}) });
+    if (opts.onProgress) opts.onProgress(combo.label, raw.length, error);
   }
 
   return { province: provinceName, code, items, combos: report };

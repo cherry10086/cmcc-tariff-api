@@ -2,19 +2,18 @@
 /**
  * 资费接口客户端 —— 纯 HTTP，不依赖浏览器
  * ------------------------------------------------------------------
- * 请求体与响应体都是 AES 密文，请求头带 x-token / x-sign / x-time / x-nonce 四件套。
- * 全部由 src/crypto.js 本地计算，无需页面、无需渲染、毫秒级往返。
+ * 请求体与响应体都是 AES 密文，请求头带 x-token / x-sign / x-time / x-nonce 四件套，
+ * 全部由 src/crypto.js 本地计算。
  */
 
 const { encrypt, decrypt, buildAuth } = require('./crypto');
 
 const ORIGIN = 'https://h.app.coc.10086.cn';
-const PAGE_REFERER = `${ORIGIN}/cmcc-app/pc-pages/tariffZonePers.html`;
+const CELL_NUM = '99999999999';           // 未登录态的占位手机号，照抄页面行为
+const API_BASE = '/website/nrapigate/nrtariff/new/Tariff/';
+const TIMEOUT_MS = 20000;                 // 单次请求超时，避免服务端不响应时永久挂起
 
-// 未登录态的固定占位值，照抄页面行为
-const CELL_NUM = '99999999999';
-
-/** 省份名 → 省级编码。从页面 tariffZonePers.js 的省份列表定义中提取，共 31 项。 */
+/** 省份名 → 省级编码。从页面 tariffZonePers.js 的省份列表提取，共 31 项。 */
 const PROVINCE_CODE = {
   北京市: '100', 广东省: '200', 上海市: '210', 天津市: '220',
   重庆市: '230', 辽宁省: '240', 江苏省: '250', 湖北省: '270',
@@ -28,35 +27,46 @@ const PROVINCE_CODE = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * 调用一个资费接口。
- * @param {string} api    接口名，如 'getTariffListInfo'
- * @param {object} params 业务参数（会被塞进 reqBody）
- * @param {object} opts   { sessionId, retries }
- */
-async function call(api, params = {}, opts = {}) {
-  const urlPath = `/website/nrapigate/nrtariff/new/Tariff/${api}`;
-  const url = ORIGIN + urlPath;
-  const retries = opts.retries ?? 2;
+/** 请求头里与签名无关的固定部分，抽出来避免每次重建 */
+function baseHeaders() {
+  return {
+    'content-type': 'application/json; charset=UTF-8',
+    accept: 'application/json, text/plain, */*',
+    origin: ORIGIN,
+    referer: `${ORIGIN}/cmcc-app/pc-pages/tariffZonePers.html`,
+    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36',
+    'x-app-version': '1.0.1',
+    'x-apptoken': 'JSESSIONID=;UID=;ticketID=;Comment=SessionServer-unity',
+    'x-group-env': '',
+    pagetype: '',
+  };
+}
 
-  for (let attempt = 0; ; attempt++) {
-    const auth = buildAuth(urlPath, opts.sessionId);
+/**
+ * 调用一个资费接口，返回解密后的 JSON。
+ *
+ * 重试策略：网络异常与 5xx（服务端问题）重试；4xx 与解密失败不重试 ——
+ * 后者说明算法或参数已失效，重试只是白白多打几次，徒增被封风险。
+ *
+ * @param {string} api    接口名，如 'getTariffListInfo'
+ * @param {object} params 业务参数
+ */
+async function call(api, params = {}) {
+  const urlPath = API_BASE + api;
+  const url = ORIGIN + urlPath;
+  let lastErr;
+
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    const auth = buildAuth(urlPath);
     const body = encrypt(JSON.stringify({ ...params, xk: auth.xk }));
 
     let resp;
     try {
       resp = await fetch(url, {
         method: 'POST',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
-          'content-type': 'application/json; charset=UTF-8',
-          accept: 'application/json, text/plain, */*',
-          origin: ORIGIN,
-          referer: PAGE_REFERER,
-          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36',
-          'x-app-version': '1.0.1',
-          'x-apptoken': 'JSESSIONID=;UID=;ticketID=;Comment=SessionServer-unity',
-          'x-group-env': '',
-          pagetype: '',
+          ...baseHeaders(),
           'x-token': auth.xToken,
           'x-sign': auth.xSign,
           'x-time': auth.xTime,
@@ -66,36 +76,38 @@ async function call(api, params = {}, opts = {}) {
         body,
       });
     } catch (e) {
-      if (attempt < retries) { await sleep(800 * (attempt + 1)); continue; }
-      throw new Error(`请求 ${api} 失败: ${e.message}`);
+      lastErr = new Error(`请求 ${api} 失败: ${e.name === 'TimeoutError' ? '超时' : e.message}`);
+      if (attempt === 0) { await sleep(1000); continue; }
+      throw lastErr;
     }
 
     const text = await resp.text();
     if (!resp.ok) {
-      if (attempt < retries && resp.status >= 500) { await sleep(800 * (attempt + 1)); continue; }
-      throw new Error(`${api} HTTP ${resp.status}: ${text.slice(0, 200)}`);
+      lastErr = new Error(`${api} HTTP ${resp.status}: ${text.slice(0, 120)}`);
+      if (resp.status >= 500 && attempt === 0) { await sleep(1000); continue; }
+      throw lastErr;
     }
 
-    // 响应体是 {"body":"<hex密文>"}；个别接口直接返回明文
     let payload;
     try {
       payload = JSON.parse(text);
     } catch {
-      return text;
+      // 返回非 JSON（例如网关的 HTML 错误页）时直接报错，
+      // 不能把原文当数据往上抛，那会让调用方拿到一坨 HTML 还以为是业务数据
+      throw new Error(`${api} 响应不是 JSON（前 120 字符）: ${text.slice(0, 120)}`);
     }
+
     if (payload && typeof payload.body === 'string') {
       try {
         return JSON.parse(decrypt(payload.body));
       } catch (e) {
-        if (attempt < retries) { await sleep(800 * (attempt + 1)); continue; }
+        // 解密失败通常是密钥或算法变了，重试无意义
         throw new Error(`${api} 响应解密失败: ${e.message}`);
       }
     }
     return payload;
   }
+  throw lastErr;
 }
 
-/** 省份编码 → 名称（用于反向展示） */
-const CODE_PROVINCE = Object.fromEntries(Object.entries(PROVINCE_CODE).map(([k, v]) => [v, k]));
-
-module.exports = { call, PROVINCE_CODE, CODE_PROVINCE, ORIGIN, CELL_NUM };
+module.exports = { call, PROVINCE_CODE, ORIGIN, CELL_NUM };
