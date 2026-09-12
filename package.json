@@ -1,0 +1,16 @@
+{
+  "name": "cmcc-tariff-api",
+  "version": "1.0.0",
+  "description": "中国移动资费公示专区 · 纯 API 抓取器（逆向加密网关，无需浏览器）",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "list": "node src/index.js --list-provinces"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["中国移动", "资费", "爬虫", "AES", "逆向"],
+  "license": "MIT",
+  "dependencies": {}
+}

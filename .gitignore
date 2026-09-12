@@ -1,0 +1,16 @@
+# 抓取产物
+data/
+
+# 下载的站点脚本副本（不是本项目代码，且体积大）
+research/scripts/
+
+# 抓包与探测的中间产物
+research/*.json
+
+# 依赖（本项目实际无运行时依赖，留作保险）
+node_modules/
+
+*.log
+.DS_Store
+Thumbs.db
+research/tariffZonePers.js
