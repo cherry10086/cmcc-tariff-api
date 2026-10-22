@@ -65,6 +65,13 @@ async function fetchProvinceSorted(province, opts) {
  * @param {object} opts       { scope: '全网'|'本省', category: '个人资费'|'政企资费' }
  */
 async function fetchByType(province, typeName, opts = {}) {
+  if (!Object.hasOwn(PROVINCE_CODE, province)) throw new Error(`未知省份「${province}」`);
+  if (opts.scope && !['全网', '本省'].includes(opts.scope)) {
+    throw new Error(`未知范围 scope「${opts.scope}」`);
+  }
+  if (opts.category && !CATEGORIES.some((c) => c.name === opts.category)) {
+    throw new Error(`未知分类 category「${opts.category}」`);
+  }
   const t = TYPES.find((x) => x.name === typeName);
   if (!t) throw new Error(`未知资费类型「${typeName}」，可选：${TYPES.map((x) => x.name).join(' / ')}`);
 

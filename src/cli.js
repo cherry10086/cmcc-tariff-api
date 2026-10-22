@@ -127,11 +127,17 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
       });
     } catch (e) {
       logWarn(`${prov}: ${e.message}`);
+      process.exitCode = 1;
       continue;
     }
 
     const items = result.items; // fetchProvince 已按上线日期倒序
     const failed = result.combos.filter((c) => c.error);
+    if (failed.length) {
+      logWarn(`${prov}: ${failed.length} 个组合失败，数据不完整；保留已有报告，请稍后重试`);
+      process.exitCode = 1;
+      continue;
+    }
     logOk(`${prov}: 共 ${items.length} 条业务${failed.length ? `（${failed.length} 个组合失败，数据不完整）` : ''}`);
 
     if (cfg.json) {
@@ -153,4 +159,7 @@ const HELP = `中国移动资费公示专区 · 纯 API 抓取器（按上线日
     log(renderConsole(items, prov, cfg));
     if (prov !== cfg.provinces[cfg.provinces.length - 1]) await sleep(PROVINCE_GAP);
   }
-})();
+})().catch((e) => {
+  logWarn(`执行出错: ${e.message}`);
+  process.exitCode = 1;
+});

@@ -10,6 +10,7 @@
     "src/"
   ],
   "scripts": {
+    "test": "node --test test/*.test.js",
     "start": "node src/cli.js",
     "list": "node src/cli.js --list-provinces"
   },

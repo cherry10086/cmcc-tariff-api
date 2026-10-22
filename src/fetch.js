@@ -119,7 +119,9 @@ async function fetchCombo(provinceCode, combo) {
       limit: 500,
     });
     const data = r && r.data;
-    if (!data || !Array.isArray(data.beans)) break;
+    if (!data || !Array.isArray(data.beans)) {
+      throw new Error('资费列表响应缺少有效的 data.beans，无法确认数据完整');
+    }
 
     for (const bean of data.beans) {
       for (const x of bean.nonModuleList || []) all.push(x);
@@ -129,7 +131,10 @@ async function fetchCombo(provinceCode, combo) {
     }
 
     const p = data.page || {};
-    if (!p.pages || page >= p.pages || page >= MAX_PAGES) break;
+    const pages = Number(p.pages ?? 1);
+    if (!Number.isInteger(pages) || pages < 0) throw new Error('资费列表分页数据无效');
+    if (page >= pages) break;
+    if (page >= MAX_PAGES) throw new Error(`资费列表超过分页上限 ${MAX_PAGES}，数据不完整`);
     page++;
     await sleep(PAGE_GAP);
   }
@@ -142,7 +147,7 @@ async function fetchCombo(provinceCode, combo) {
  */
 async function fetchProvince(provinceName, opts = {}) {
   const code = PROVINCE_CODE[provinceName];
-  if (!code) throw new Error(`未知省份「${provinceName}」，可用 --list-provinces 查看`);
+  if (!Object.hasOwn(PROVINCE_CODE, provinceName)) throw new Error(`未知省份「${provinceName}」，可用 --list-provinces 查看`);
 
   const combos = opts.combos || COMBOS;
   const items = [];

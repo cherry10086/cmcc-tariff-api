@@ -33,6 +33,8 @@ function httpsPost(url, body, headers, timeoutMs) {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { data += c; });
+      res.on('error', reject);
+      res.on('aborted', () => reject(new Error('响应流中断 (aborted)')));
       res.on('end', () => resolve({ status: res.statusCode, text: data }));
     });
     req.setTimeout(timeoutMs, () => req.destroy(new Error('超时')));
