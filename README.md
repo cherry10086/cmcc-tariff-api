@@ -40,24 +40,92 @@ git clone https://github.com/cherry10086/cmcc-tariff-api.git && cd cmcc-tariff-a
 node src/cli.js --list-provinces     # 省份与编码
 node src/cli.js -p 北京市             # 抓取并自动打开报告
 node src/cli.js -p 江苏省 -p 上海市   # 多省
+node src/cli.js -p 北京市 -r 北京 -k 流量   # 只要适用北京且含"流量"的业务
 ```
 
 安装为全局命令后可直接 `cmcc-tariff -p 北京市`。
 
 ```
 -p, --province <名>   省份名，可多次
+-r, --region <地区>   按适用地区筛选：省名（北京/北京市）或省编码（BJ；000=全国），
+                      可多次，任一命中即可
+-k, --keyword <词>    关键字搜索：匹配全部字段（名称/编号/资费/适用范围/适用地区/
+                      销售渠道/资源/说明等），空白分词、词间为"且"（如 -k "流量 30"）；
+                      可多次，所有关键字都须命中
 --out <目录>          输出目录（默认 ./data）
 --top <n>             终端只打印前 n 条
 --no-open             不自动打开 HTML
 --no-json / --no-html 不导出对应文件
 ```
 
+> 接口**不支持**按地区或关键字查询，`-r` / `-k` 是抓完全量数据后**本地筛选**，
+> 请求量不变。JSON 里 `total` 为全量条数，筛选时额外带 `matched` 与 `filters`，
+> `items` 为筛选结果；未筛选时输出与旧版完全一致。
+
 输出：
 
 | 文件 | 说明 |
 |---|---|
-| `data/<省>-report.html` | 可视化报告，倒序排列，预约业务置底 |
-| `data/<省>-data.json` | 结构化全量数据（含各组合条数明细） |
+| `data/<省>-report.html` | 可视化报告，倒序排列，预约业务置底；内置地区下拉与关键字搜索框 |
+| `data/<省>-data.json` | 结构化数据（含各组合条数明细） |
+
+---
+
+## 筛选地区与关键字
+
+**在 HTML 报告里**（不需要重新抓取，纯前端即时筛选）：
+
+- **地区下拉**：候选及其计数由数据的「适用地区」字段生成，如 `江苏 (JS) · 2257`、`全国 (000) · 2396`、
+  `常州 (5190) · 51`。卡片的可命中地区在渲染时用与库相同的 `matchesRegion` 预计算，前端只做集合判断，
+  因此报告、CLI、库三处结果完全一致。
+- **关键字框**：搜索范围覆盖**全部字段**：名称、方案编号、资费、适用范围、适用地区（编码和中文名都能搜）、
+  销售渠道、各类资源、超出资费、其他服务内容、其他说明、有效期、合约期、退订方式、其他费用、权益等长文本；
+  不区分大小写，空格分词、词间为「且」。
+- 两个条件**联动生效**；每个分组的计数会变成 `命中 / 总数`，无命中时给出空状态提示，「重置」一键清空。
+
+**在命令行里**：见上面的 `-r` / `-k`，同样作用于终端表格、HTML 与 JSON。
+
+### 地区筛选语义
+
+接口返回的 `applicableArea` 实测有三种写法，筛选逻辑全部覆盖：
+
+| 写法 | 例子 | 含义 | 筛选归属 |
+|---|---|---|---|
+| 省编码，逗号分隔 | `BJ,SH,GD`、`JS`、`000` | 适用省列表；`000` = 全国通用 | 列出哪个省就命中哪个省；`000` 单独归「全国 (000)」，不并入各省 |
+| 排除式 | `!GS`、`!AH,!HI` | 除所列省外均适用 | 未被排除的省都命中；不归「全国」 |
+| 地市码（本省资费专用） | `0250,5270`、`5190` | 江苏 13 地市（南京 0250、无锡 5100、镇江 5110、苏州 5120、南通 5130、扬州 5140、盐城 5150、徐州 5160、淮安 5170、连云港 5180、常州 5190、泰州 5230、宿迁 5270） | 归其所在省（如「江苏 (JS)」），同时可按地市名/地市码精确筛选 |
+
+- 选择**省名/省编码**（`江苏` / `江苏省` / `JS`）：命中该省所有适用业务 —— 含该省编码的、标注本省地市码的
+  「本省资费」、排除式未排除该省的、以及未标注地区的全网资费（视为不限制）；**不含**仅标注 `000` 的全国通用业务，
+  它们归「全国 (000)」。
+- 选择**全国 (`000` / `全国`)**：仅全国通用业务（及未标注地区的全网资费）。
+- 选择**地市**（如 `常州` / `5190`）：精确匹配该地市码。
+- 以江苏实测（2026-12-23，4649 条）为例：`江苏` 命中 2257 条（其中 151 条为仅标地市码的本省资费、3 条为 `!` 排除式），
+  `全国` 命中 2396 条，`常州` 命中 51 条。
+
+**当库用**：
+
+```js
+const { fetchProvince, filterItems, matchesRegion, matchesKeyword } = require('cmcc-tariff-api');
+
+const { items } = await fetchProvince('江苏省');
+
+// 适用江苏且含关键字的业务
+const hits = filterItems(items, { region: '江苏', keyword: 'WAP' });
+
+// region 可传数组（任一命中）：江苏或全国通用
+filterItems(items, { region: ['JS', '000'] });
+
+matchesRegion(items[0], '江苏');   // true / false
+matchesKeyword(items[0], 'wap');   // true / false（匹配全部字段，不区分大小写）
+```
+
+`region` 接受省名（`江苏`）、全称（`江苏省`）、编码（`JS`，不区分大小写）、
+自治区全称（`广西壮族自治区`）、地市名/地市码（`常州` / `5190`）以及 `全国` / `000`，
+认不出时 `resolveRegion` 返回 `null`。
+
+> 注意：`normalize` 已对齐接口当前的字段名（`others` / `otherContent` / `extraFees` / `responsibility` /
+> `rights` / `brandwidth` / `validPeriod` / `duration` / `unsubscribe` / `otherFees` 等），旧字段名仍作兼容回退。
 
 ---
 
@@ -143,9 +211,11 @@ Object.keys(PROVINCE_CODE);                          // → 31 个省份名
 
 ### 其他导出
 
-`renderHTML(items, province)` 生成报告 HTML ·
+`renderHTML(items, province, opts?)` 生成报告 HTML（`opts.note` 显示在统计行）·
 `sortByOnlineDate(items)` 排序 ·
 `normalize(raw, meta)` 字段归一化 ·
+`filterItems(items, { region, keyword })` 本地筛选 ·
+`matchesRegion` / `matchesKeyword` / `searchText` / `resolveRegion` / `regionCodes` / `regionName` / `regionLabel` / `localProvinceOf` / `REGION_NAMES` / `CITY_NAMES` 筛选辅助 ·
 `COMBOS` / `TYPES` / `CATEGORIES` / `SCOPES` 组合定义 ·
 `ORIGIN` / `CELL_NUM` 常量
 
@@ -157,12 +227,19 @@ Object.keys(PROVINCE_CODE);                          // → 31 个省份名
   code: '25JT215456',                    // 方案编号
   price: '59元/月',
   scope: '全网用户',
-  region: 'BJ,SH,...',
+  region: 'BJ,SH,...',                   // 适用地区：省编码列表 / 000=全国 / !XX=排除 / 地市码
+  city: '0250,5270',                     // 本省资费的地市码（可能为空）
   channel: '线上渠道…',
   onlineRaw: '2026-02-09',               // 上线日期
   offlineRaw: '2029-12-31',
-  liability: '', overage: '', extraService: '', extraNote: '',
-  resources: [{ label: '国内通用流量', value: '20GB' }, …],
+  liability: '',                         // 违约责任（responsibility / breachDuty）
+  overage: '',                           // 超出资费说明（extraFees / beyondFees）
+  extraService: '',                      // 其他服务内容（otherContent / otherService）
+  extraNote: '',                         // 其他说明（others / otherNote）
+  validPeriod: '', duration: '',         // 有效期 / 合约期
+  unsubscribe: '', otherFees: '',        // 退订方式 / 其他费用
+  rights: '', bandwidth: '',             // 权益 / 宽带带宽（原始字段 brandwidth）
+  resources: [{ label: '国内通用流量', value: '20GB' }, …], // 含 宽带 / IPTV / 权益
   category: '个人资费',                   // 个人资费 / 政企资费
   rangeTab: '全网资费',                   // 全网资费 / 北京资费
   tariffType: '套餐',                     // 套餐 / 加装包 / 营销活动 / 港澳台·国际资费
@@ -267,7 +344,8 @@ src/
 ├── crypto.js   密钥、AES、x-token / x-sign 生成
 ├── client.js   HTTP 客户端（TLS 配置、重试、响应解密、省份编码表）
 ├── fetch.js    参数组合遍历 + 三层结构展平
-└── render.js   HTML 报告
+├── regions.js  地区编码表 + 本地筛选（地区 / 关键字）
+└── render.js   HTML 报告（内置地区下拉与关键字搜索）
 research/       逆向过程存档
 ```
 

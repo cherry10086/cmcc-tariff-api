@@ -66,6 +66,14 @@ function isoFromCompact(s) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
 }
 
+/** 取第一个有内容的字段（接口字段名改过几轮，新旧名都兼容） */
+function firstOf(...vals) {
+  for (const v of vals) {
+    if (v !== null && v !== undefined && v !== '' && v !== '-') return v;
+  }
+  return '';
+}
+
 /** 把一条 API 条目转成统一结构 */
 function normalize(raw, meta) {
   const fees = raw.fees != null && raw.fees !== '' ? `${raw.fees}${raw.feesUnit || ''}` : '';
@@ -79,22 +87,31 @@ function normalize(raw, meta) {
   push('定向流量', raw.orientTraffic, raw.orientTrafficUnit || 'GB');
   push('短信', raw.sms, '条');
   push('国际通话', raw.internationCall, '分钟');
-  push('宽带', raw.iptv, '');
-  if (raw.benefits) resources.push({ label: '权益', value: String(raw.benefits) });
+  push('宽带', firstOf(raw.bandwidth, raw.brandwidth), '');   // 接口字段拼作 brandwidth
+  push('IPTV', raw.iptv, '');
+  const rights = firstOf(raw.rights, raw.benefits);
+  if (rights) resources.push({ label: '权益', value: String(rights) });
 
   return {
     name: raw.name || raw.tariffName || '',
     code: raw.reportNo || raw.seqno || '',
-    price: fees,
+    price: fees || String(raw.tariffPriceText || ''),
     scope: raw.applicablePeople || '',
     region: raw.applicableArea || '',
+    city: raw.city || '',                                      // 本省资费的地市码（与 region 中地市码一致）
     channel: raw.channel || '',
     onlineRaw: isoFromCompact(raw.onlineDay),
     offlineRaw: isoFromCompact(raw.offineDay),
-    liability: raw.breachDuty || '',
-    overage: raw.beyondFees || '',
-    extraService: raw.otherService || '',
-    extraNote: raw.otherNote || '',
+    liability: firstOf(raw.breachDuty, raw.responsibility),    // 违约责任
+    overage: firstOf(raw.beyondFees, raw.extraFees),           // 超出资费说明
+    extraService: firstOf(raw.otherService, raw.otherContent), // 其他服务内容
+    extraNote: firstOf(raw.otherNote, raw.others),             // 其他说明
+    validPeriod: raw.validPeriod || '',                        // 有效期
+    duration: raw.duration || '',                              // 合约期
+    unsubscribe: raw.unsubscribe || '',                        // 退订方式
+    otherFees: raw.otherFees || '',                            // 其他费用
+    rights: rights ? String(rights) : '',                      // 权益（原始字段）
+    bandwidth: firstOf(raw.bandwidth, raw.brandwidth),         // 宽带带宽
     resources,
     category: meta.category,   // 个人资费 / 政企资费
     rangeTab: meta.rangeTab,   // 全网资费 / 本省资费

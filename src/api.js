@@ -11,15 +11,18 @@
  *   底层  encrypt/decrypt 加解密、buildAuth 生成签名头
  *
  * 例：
- *   const { fetchProvince } = require('cmcc-tariff-api');
+ *   const { fetchProvince, filterItems } = require('cmcc-tariff-api');
  *   const { items } = await fetchProvince('北京市');
  *   console.log(items.filter(i => i.tariffType === '套餐').length);
+ *   // 本地筛选：适用北京且含关键字的业务
+ *   const hits = filterItems(items, { region: '北京', keyword: '流量 30' });
  */
 
 const { fetchProvince, fetchCombo, normalize, isoFromCompact, COMBOS, TYPES, CATEGORIES, SCOPES } = require('./fetch');
 const { call, PROVINCE_CODE, ORIGIN, CELL_NUM } = require('./client');
 const { renderHTML } = require('./render');
 const { encrypt, decrypt, md5, uuid, nonce, buildAuth, KEY, IV } = require('./crypto');
+const { filterItems, matchesRegion, matchesKeyword, searchText, resolveRegion, regionCodes, regionName, regionLabel, localProvinceOf, REGION_NAMES, CITY_NAMES } = require('./regions');
 
 /** 省份名列表（31 个） */
 const PROVINCES = Object.keys(PROVINCE_CODE);
@@ -105,7 +108,19 @@ module.exports = {
   sortByOnlineDate,
   isoFromCompact,
   normalize,
+  // 本地筛选（地区 / 关键字）
+  filterItems,
+  matchesRegion,
+  matchesKeyword,
+  searchText,
+  resolveRegion,
+  regionCodes,
+  regionName,
+  regionLabel,
+  localProvinceOf,
   // 常量
+  REGION_NAMES,
+  CITY_NAMES,
   PROVINCES,
   PROVINCE_CODE,
   COMBOS,
